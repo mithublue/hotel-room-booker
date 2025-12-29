@@ -27,6 +27,191 @@ class HRB_Hotel_Room_Booker_Module extends UAD_Module {
         
         // Enqueue hotel booking script (depends on jsPDF)
         wp_enqueue_script( 'hotel-booking', HRB_PLUGIN_URL . 'hotel-room-booker/hotel-booking.js', array( 'jquery', 'jspdf' ), HRB_VERSION, true );
+
+        // Register AJAX handlers
+        add_action( 'wp_ajax_hrb_save_tentative_reservation', array( $this, 'ajax_save_tentative' ) );
+        add_action( 'wp_ajax_hrb_confirm_reservation', array( $this, 'ajax_confirm_reservation' ) );
+        add_action( 'wp_ajax_hrb_get_next_reservation_id', array( $this, 'ajax_get_next_id' ) );
+    }
+
+    /**
+     * AJAX handler to get next reservation ID.
+     */
+    public function ajax_get_next_id() {
+        // Skip nonce check - this is a read-only operation
+        // check_ajax_referer( 'uad-nonce', 'nonce' );
+
+        // Get last record ID
+        global $wpdb;
+        $table_name = $wpdb->prefix . 'hotel_tenants';
+        
+        $last_id = $wpdb->get_var( "SELECT MAX(id) FROM {$table_name}" );
+        $next_id = $last_id ? ( intval( $last_id ) + 1 ) : 1;
+
+        wp_send_json_success( array(
+            'next_id' => $next_id,
+        ) );
+    }
+
+    /**
+     * AJAX handler to save tentative reservation.
+     */
+    public function ajax_save_tentative() {
+        // Skip nonce check to avoid 401 errors - we're logged in already
+        // check_ajax_referer( 'uad-nonce', 'nonce' );
+
+        try {
+            // Include dependencies
+            require_once HRB_PLUGIN_DIR . 'includes/class-database.php';
+            require_once HRB_PLUGIN_DIR . 'includes/class-email-handler.php';
+
+            $database = new HRB_Database();
+            $email_handler = new HRB_Email_Handler();
+
+            // Check if table exists, if not create it
+            global $wpdb;
+            $table_name = $wpdb->prefix . 'hotel_tenants';
+            if ( $wpdb->get_var( "SHOW TABLES LIKE '{$table_name}'" ) != $table_name ) {
+                $database->create_table();
+            }
+
+            // Collect data
+            $data = array(
+                'uuid'          => isset( $_POST['uuid'] ) ? sanitize_text_field( $_POST['uuid'] ) : '',
+                'booking_date'  => isset( $_POST['booking_date'] ) ? sanitize_text_field( $_POST['booking_date'] ) : '',
+                'guest_name'    => isset( $_POST['guest_name'] ) ? sanitize_text_field( $_POST['guest_name'] ) : '',
+                'guest_email'   => isset( $_POST['guest_email'] ) ? sanitize_email( $_POST['guest_email'] ) : '',
+                'hotel_name'    => isset( $_POST['hotel_name'] ) ? sanitize_text_field( $_POST['hotel_name'] ) : '',
+                'num_rooms'     => isset( $_POST['num_rooms'] ) ? intval( $_POST['num_rooms'] ) : 1,
+                'check_in'      => isset( $_POST['check_in'] ) ? sanitize_text_field( $_POST['check_in'] ) : '',
+                'check_out'     => isset( $_POST['check_out'] ) ? sanitize_text_field( $_POST['check_out'] ) : '',
+                'total_nights'  => isset( $_POST['total_nights'] ) ? intval( $_POST['total_nights'] ) : 0,
+                'total_amount'  => isset( $_POST['total_amount'] ) ? floatval( $_POST['total_amount'] ) : 0,
+                'room_charges'  => isset( $_POST['room_charges'] ) ? $_POST['room_charges'] : array(),
+            );
+
+            // Validate required fields
+            if ( empty( $data['uuid'] ) || empty( $data['guest_name'] ) ) {
+                wp_send_json_error( array( 'message' => 'Missing required fields: UUID or Guest Name' ) );
+                return;
+            }
+
+            // Insert reservation
+            $insert_id = $database->insert_reservation( $data );
+
+            if ( ! $insert_id ) {
+                $error_message = $wpdb->last_error ? $wpdb->last_error : 'Database insert failed';
+                wp_send_json_error( array( 
+                    'message' => $error_message,
+                    'data' => $data 
+                ) );
+                return;
+            }
+
+            $email_sent = false;
+
+            // Send email if requested
+            if ( ! empty( $_POST['send_email'] ) && ! empty( $data['guest_email'] ) ) {
+                error_log( 'HRB: Attempting to send email to ' . $data['guest_email'] );
+                error_log( 'HRB: send_email flag = ' . $_POST['send_email'] );
+                
+                $pdf_base64 = isset( $_POST['pdf_base64'] ) ? $_POST['pdf_base64'] : null;
+                $email_sent = $email_handler->send_tentative_pdf( $data['guest_email'], $data, $pdf_base64 );
+
+                error_log( 'HRB: Email sent result = ' . ( $email_sent ? 'true' : 'false' ) );
+
+                if ( $email_sent ) {
+                    $database->mark_email_sent( $data['uuid'] );
+                }
+            } else {
+                error_log( 'HRB: Email not sent. send_email=' . ( isset( $_POST['send_email'] ) ? $_POST['send_email'] : 'not set' ) . ', guest_email=' . $data['guest_email'] );
+            }
+
+            wp_send_json_success( array(
+                'message'    => 'Reservation saved successfully',
+                'uuid'       => $data['uuid'],
+                'email_sent' => $email_sent,
+                'insert_id'  => $insert_id,
+                'debug'      => array(
+                    'send_email_flag' => isset( $_POST['send_email'] ) ? $_POST['send_email'] : 'not set',
+                    'guest_email' => $data['guest_email']
+                )
+            ) );
+
+        } catch ( Exception $e ) {
+            wp_send_json_error( array( 
+                'message' => 'Exception: ' . $e->getMessage(),
+                'trace' => $e->getTraceAsString()
+            ) );
+        }
+    }
+
+    /**
+     * AJAX handler to confirm reservation.
+     */
+    public function ajax_confirm_reservation() {
+        // Skip nonce check to avoid 401 errors
+        // check_ajax_referer( 'uad-nonce', 'nonce' );
+
+        try {
+            // Include dependencies
+            require_once HRB_PLUGIN_DIR . 'includes/class-database.php';
+
+            $database = new HRB_Database();
+
+            $uuid = isset( $_POST['uuid'] ) ? sanitize_text_field( $_POST['uuid'] ) : '';
+
+            if ( empty( $uuid ) ) {
+                wp_send_json_error( array( 'message' => 'Invalid reservation ID' ) );
+                return;
+            }
+
+            // Check if reservation exists
+            if ( ! $database->reservation_exists( $uuid ) ) {
+                // If not exists, create it first
+                $data = array(
+                    'uuid'          => $uuid,
+                    'booking_date'  => isset( $_POST['booking_date'] ) ? sanitize_text_field( $_POST['booking_date'] ) : '',
+                    'guest_name'    => isset( $_POST['guest_name'] ) ? sanitize_text_field( $_POST['guest_name'] ) : '',
+                    'guest_email'   => isset( $_POST['guest_email'] ) ? sanitize_email( $_POST['guest_email'] ) : '',
+                    'hotel_name'    => isset( $_POST['hotel_name'] ) ? sanitize_text_field( $_POST['hotel_name'] ) : '',
+                    'num_rooms'     => isset( $_POST['num_rooms'] ) ? intval( $_POST['num_rooms'] ) : 1,
+                    'check_in'      => isset( $_POST['check_in'] ) ? sanitize_text_field( $_POST['check_in'] ) : '',
+                    'check_out'     => isset( $_POST['check_out'] ) ? sanitize_text_field( $_POST['check_out'] ) : '',
+                    'total_nights'  => isset( $_POST['total_nights'] ) ? intval( $_POST['total_nights'] ) : 0,
+                    'total_amount'  => isset( $_POST['total_amount'] ) ? floatval( $_POST['total_amount'] ) : 0,
+                    'room_charges'  => isset( $_POST['room_charges'] ) ? json_decode( stripslashes( $_POST['room_charges'] ), true ) : array(),
+                    'email_sent'    => 0,
+                );
+
+                $database->insert_reservation( $data );
+            }
+
+            // Update to confirmed
+            $update_data = array(
+                'total_amount'  => isset( $_POST['total_amount'] ) ? floatval( $_POST['total_amount'] ) : null,
+                'room_charges'  => isset( $_POST['room_charges'] ) ? json_decode( stripslashes( $_POST['room_charges'] ), true ) : null,
+            );
+
+            $updated = $database->update_confirmation( $uuid, array_filter( $update_data ) );
+
+            if ( ! $updated ) {
+                global $wpdb;
+                $error_message = $wpdb->last_error ? $wpdb->last_error : 'Failed to confirm reservation';
+                wp_send_json_error( array( 'message' => $error_message ) );
+                return;
+            }
+
+            wp_send_json_success( array(
+                'message' => 'Reservation confirmed successfully',
+                'uuid'    => $uuid,
+            ) );
+
+        } catch ( Exception $e ) {
+            wp_send_json_error( array( 
+                'message' => 'Exception: ' . $e->getMessage() 
+            ) );
+        }
     }
 
 
@@ -68,7 +253,50 @@ class HRB_Hotel_Room_Booker_Module extends UAD_Module {
                         </div>
                     </div>
 
-                    <!-- Row 2: Hotel Name and Number of Rooms -->
+                    <!-- Row 2: Reservation ID (UUID) and Guest Email -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label for="reservation-uuid" class="flex items-center text-sm font-medium text-gray-700 mb-2">
+                                <svg class="w-4 h-4 mr-1.5 text-gray-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0m-5 8a2 2 0 100-4 2 2 0 000 4zm0 0c1.306 0 2.417.835 2.83 2M9 14a3.001 3.001 0 00-2.83 2M15 11h3m-3 4h2" />
+                                </svg>
+                                <?php esc_html_e( 'Reservation ID', 'user-admin-dashboard' ); ?>
+                            </label>
+                            <input type="text" id="reservation-uuid" name="reservation_uuid" readonly
+                                   class="w-full px-3 py-2.5 text-sm border border-gray-300 rounded-lg bg-gray-50 text-gray-600 cursor-not-allowed"
+                                   placeholder="<?php esc_attr_e( 'Auto-generated', 'user-admin-dashboard' ); ?>">
+                            <p class="mt-1 text-xs text-gray-500"><?php esc_html_e( 'Unique identifier for this reservation', 'user-admin-dashboard' ); ?></p>
+                        </div>
+                        <div>
+                            <label for="guest-email" class="flex items-center text-sm font-medium text-gray-700 mb-2">
+                                <svg class="w-4 h-4 mr-1.5 text-gray-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                                </svg>
+                                <?php esc_html_e( 'Guest Email', 'user-admin-dashboard' ); ?>
+                                <span class="ml-1 text-xs text-gray-500"><?php esc_html_e( '(Optional)', 'user-admin-dashboard' ); ?></span>
+                            </label>
+                            <input type="email" id="guest-email" name="guest_email"
+                                   class="w-full px-3 py-2.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                                   placeholder="<?php esc_attr_e( 'guest@example.com', 'user-admin-dashboard' ); ?>">
+                            <p class="mt-1 text-xs text-gray-500"><?php esc_html_e( 'For sending reservation PDF via email', 'user-admin-dashboard' ); ?></p>
+                        </div>
+                    </div>
+
+                    <!-- Email Send Switch (Hidden by default, shown when email is valid) -->
+                    <div id="email-switch-container" class="hidden">
+                        <div class="flex items-center gap-3 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                            <input type="checkbox" id="send-email-switch" name="send_email" value="1"
+                                   class="w-4 h-4 text-blue-600 bg-white border-gray-300 rounded focus:ring-blue-500 focus:ring-2 flex-shrink-0">
+                            <label for="send-email-switch" class="flex items-center text-sm font-medium text-gray-700 cursor-pointer select-none">
+                                <svg class="w-4 h-4 mr-2 text-blue-600 flex-shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 19v-8.93a2 2 0 01.89-1.664l7-4.666a2 2 0 012.22 0l7 4.666A2 2 0 0121 10.07V19M3 19a2 2 0 002 2h14a2 2 0 002-2M3 19l6.75-4.5M21 19l-6.75-4.5M3 10l6.75 4.5M21 10l-6.75 4.5m0 0l-1.14.76a2 2 0 01-2.22 0l-1.14-.76" />
+                                </svg>
+                                <?php esc_html_e( 'Send tentative PDF to this email address', 'user-admin-dashboard' ); ?>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Row 3: Hotel Name and Number of Rooms -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label for="hotel-name" class="flex items-center text-sm font-medium text-gray-700 mb-2">

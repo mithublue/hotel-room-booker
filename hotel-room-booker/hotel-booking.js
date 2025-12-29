@@ -83,6 +83,94 @@
         // Initialize with 1 room by default
         generateRoomChargeFields();
 
+        // ===== SEQUENTIAL RESERVATION ID GENERATION =====
+        function generateSequentialUUID() {
+            // Fetch next reservation ID from server
+            $.post(uadData.ajaxUrl, {
+                action: 'hrb_get_next_reservation_id',
+                nonce: uadData.nonce
+            }, function (response) {
+                if (response.success && response.data.next_id) {
+                    $('#reservation-uuid').val('u' + response.data.next_id);
+                } else {
+                    // Fallback to timestamp-based ID if server fails
+                    $('#reservation-uuid').val('u' + Date.now());
+                }
+            }).fail(function () {
+                // Fallback to timestamp-based ID
+                $('#reservation-uuid').val('u' + Date.now());
+            });
+        }
+
+        // Generate sequential ID on page load
+        generateSequentialUUID();
+
+        // ===== EMAIL VALIDATION & SWITCH VISIBILITY =====
+        function validateEmail(email) {
+            const re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            return re.test(email);
+        }
+
+        $('#guest-email').on('input', function () {
+            const email = $(this).val().trim();
+            const $pdfType = $('input[name="pdf_type"]:checked').val();
+
+            // Show switch only if email is valid AND pdf type is tentative
+            if (email && validateEmail(email) && $pdfType === 'tentative') {
+                $('#email-switch-container').removeClass('hidden').fadeIn(200);
+            } else {
+                $('#email-switch-container').fadeOut(200, function () {
+                    $(this).addClass('hidden');
+                });
+                $('#send-email-switch').prop('checked', false);
+            }
+        });
+
+        // Hide email switch when switching to confirmation
+        $('input[name="pdf_type"]').on('change', function () {
+            const pdfType = $(this).val();
+            if (pdfType === 'confirmation') {
+                $('#email-switch-container').fadeOut(200, function () {
+                    $(this).addClass('hidden');
+                });
+                $('#send-email-switch').prop('checked', false);
+            } else {
+                // Trigger email validation check
+                $('#guest-email').trigger('input');
+            }
+        });
+
+        // ===== SAVE RESERVATION TO DATABASE =====
+        function saveReservation(formData, pdfBlob) {
+            return new Promise((resolve, reject) => {
+                const isConfirmation = formData.pdf_type === 'confirmation';
+                const action = isConfirmation ? 'hrb_confirm_reservation' : 'hrb_save_tentative_reservation';
+
+                // Convert PDF blob to base64 if email should be sent
+                const sendEmail = $('#send-email-switch').is(':checked') && formData.guest_email && !isConfirmation;
+
+                console.log('Email switch checked:', $('#send-email-switch').is(':checked'));
+                console.log('Guest email:', formData.guest_email);
+                console.log('Send email decision:', sendEmail);
+
+                const ajaxData = {
+                    action: action,
+                    nonce: uadData.nonce,
+                    ...formData,
+                    room_charges: JSON.stringify(formData.room_charges), // Stringify for server
+                    send_email: sendEmail ? '1' : '0' // Set flag based on checkbox
+                };
+
+                // Add PDF data if sending email (currently we don't have PDF blob, just download)
+                // Future: could generate blob and attach to email
+
+                // Send AJAX request
+                $.post(uadData.ajaxUrl, ajaxData)
+                    .done(response => resolve(response))
+                    .fail(error => reject(error));
+            });
+        }
+
         // Generate Professional PDF using jsPDF
         function generatePDF(formData) {
             const { jsPDF } = window.jspdf;
@@ -119,17 +207,35 @@
 
             y = 45;
 
-            // Confirmation number
+            // Reservation ID (UUID) - shown for both tentative and confirmation
+            doc.setFillColor(245, 245, 245);
+            doc.roundedRect(15, y, 180, 10, 1, 1, 'F');
+            doc.setFontSize(10);
+            doc.setTextColor(...gray);
+            doc.setFont('helvetica', 'bold');
+            doc.text('Reservation ID: ', 20, y + 6.5);
+            doc.setTextColor(...darkBlue);
+            doc.setFontSize(11);
+            doc.text(formData.uuid, 60, y + 6.5);
+            y += 15;
+
+            // Confirmation status badge (only for confirmation type)
             if (isConfirmation) {
                 doc.setFillColor(...green);
                 doc.roundedRect(15, y, 180, 12, 2, 2, 'F');
                 doc.setFontSize(11);
                 doc.setTextColor(...white);
                 doc.setFont('helvetica', 'bold');
-                doc.text('Confirmation #: CONF-' + Date.now().toString().slice(-8), 105, y + 8, { align: 'center' });
-                y += 20;
+                doc.text('STATUS: CONFIRMED', 105, y + 8, { align: 'center' });
+                y += 17;
             } else {
-                y += 5;
+                doc.setFillColor(255, 193, 7); // Amber/yellow for tentative
+                doc.roundedRect(15, y, 180, 12, 2, 2, 'F');
+                doc.setFontSize(11);
+                doc.setTextColor(0, 0, 0);
+                doc.setFont('helvetica', 'bold');
+                doc.text('STATUS: TENTATIVE', 105, y + 8, { align: 'center' });
+                y += 17;
             }
 
             // BOOKING INFO
@@ -294,8 +400,10 @@
             });
 
             const formData = {
+                uuid: $('#reservation-uuid').val(),
                 booking_date: $('#booking-date').val(),
                 guest_name: $('#guest-name').val(),
+                guest_email: $('#guest-email').val(),
                 hotel_name: $('#hotel-name').val(),
                 num_rooms: parseInt($('#num-rooms').val()),
                 check_in: $('#check-in').val(),
@@ -317,9 +425,35 @@
 
             setTimeout(function () {
                 try {
+                    // Generate PDF
                     const success = generatePDF(formData);
-                    if (success && typeof UADashboard !== 'undefined') {
-                        UADashboard.showNotification('PDF generated successfully!', 'success');
+
+                    if (success) {
+                        // Save to database (async)
+                        saveReservation(formData, null)
+                            .then(response => {
+                                console.log('Reservation saved:', response);
+                                let message = formData.pdf_type === 'confirmation'
+                                    ? 'PDF generated & reservation confirmed!'
+                                    : 'PDF generated & reservation saved!';
+
+                                if (response.data && response.data.email_sent) {
+                                    message += ' Email sent successfully.';
+                                }
+
+                                if (typeof UADashboard !== 'undefined') {
+                                    UADashboard.showNotification(message, 'success');
+                                }
+                            })
+                            .catch(error => {
+                                console.error('Save error:', error);
+                                // PDF still downloaded, just notify about save failure
+                                if (typeof UADashboard !== 'undefined') {
+                                    UADashboard.showNotification('PDF generated, but failed to save to database', 'warning');
+                                }
+                            });
+                    } else {
+                        throw new Error('PDF generation failed');
                     }
                 } catch (error) {
                     console.error('PDF Error:', error);
@@ -351,6 +485,8 @@
                 $('#total-nights').text('0');
                 $('#total-amount').text('0.00');
                 generateRoomChargeFields();
+                // Generate new sequential UUID on reset
+                generateSequentialUUID();
             }, 10);
         });
     });

@@ -53,3 +53,21 @@ function hrb_register_module( $modules ) {
 
     return $modules;
 }
+
+/**
+ * Plugin activation hook.
+ * Creates the database table for hotel reservations.
+ */
+register_activation_hook( __FILE__, 'hrb_activate_plugin' );
+
+function hrb_activate_plugin() {
+    // Include database class
+    require_once HRB_PLUGIN_DIR . 'includes/class-database.php';
+    
+    // Create table
+    $database = new HRB_Database();
+    $database->create_table();
+    
+    // Set plugin version
+    update_option( 'hrb_version', HRB_VERSION );
+}
