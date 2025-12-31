@@ -604,17 +604,56 @@ class HRB_Hotel_Room_Booker_Module extends UAD_Module {
         (function($) {
             'use strict';
 
-            // Toggle between list and form views
-            $('#hrb-toggle-view').on('click', function() {
+            // Base URL for this module
+            var baseUrl = window.location.pathname;
+            var listHash = '#hotel-room-booker';
+            var createHash = '#create-reservation';
+
+            // Check URL hash on page load and show correct view
+            function checkHashAndShowView() {
+                var hash = window.location.hash;
+                if (hash === createHash) {
+                    showFormView();
+                } else {
+                    showListView();
+                }
+            }
+
+            function showFormView() {
                 $('#hrb-list-view').addClass('hidden');
                 $('#hrb-form-view').removeClass('hidden');
-                $(this).addClass('hidden');
-            });
+                $('#hrb-toggle-view').addClass('hidden');
+                // Reset form when showing
+                var form = document.getElementById('uad-hotel-booking-form');
+                if (form) form.reset();
+            }
 
-            $('#hrb-back-to-list').on('click', function() {
+            function showListView() {
                 $('#hrb-form-view').addClass('hidden');
                 $('#hrb-list-view').removeClass('hidden');
                 $('#hrb-toggle-view').removeClass('hidden');
+            }
+
+            // Create Reservation button - redirect to create hash
+            $('#hrb-toggle-view').on('click', function() {
+                window.location.hash = 'create-reservation';
+            });
+
+            // Back to List button - redirect to list and refresh
+            $('#hrb-back-to-list').on('click', function() {
+                // Reload the page to get fresh data
+                window.location.href = baseUrl + listHash;
+                window.location.reload();
+            });
+
+            // Handle hash change
+            $(window).on('hashchange', function() {
+                checkHashAndShowView();
+            });
+
+            // Check on initial load
+            $(document).ready(function() {
+                checkHashAndShowView();
             });
 
             // Delete reservation
