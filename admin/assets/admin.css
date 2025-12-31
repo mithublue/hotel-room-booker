@@ -1,0 +1,226 @@
+/**
+ * Hotel Room Booker Admin Styles
+ */
+
+/* Admin Wrap */
+.hrb-admin-wrap {
+    max-width: 100%;
+}
+
+.hrb-admin-wrap .page-title-action {
+    background: #2271b1;
+    color: #fff;
+    border-color: #2271b1;
+    padding: 5px 15px;
+    font-weight: 500;
+}
+
+.hrb-admin-wrap .page-title-action:hover {
+    background: #135e96;
+    border-color: #135e96;
+}
+
+/* List Table Enhancements */
+.hrb-admin-wrap .wp-list-table {
+    margin-top: 15px;
+}
+
+.hrb-admin-wrap .wp-list-table th,
+.hrb-admin-wrap .wp-list-table td {
+    vertical-align: middle;
+}
+
+.hrb-admin-wrap .column-uuid {
+    width: 120px;
+}
+
+.hrb-admin-wrap .column-is_confirmed {
+    width: 100px;
+}
+
+.hrb-admin-wrap .column-total_amount {
+    width: 100px;
+}
+
+.hrb-admin-wrap .column-created_at {
+    width: 160px;
+}
+
+/* Status Views */
+.hrb-admin-wrap .subsubsub {
+    margin-bottom: 10px;
+}
+
+.hrb-admin-wrap .subsubsub li {
+    padding: 5px 0;
+}
+
+.hrb-admin-wrap .subsubsub a.current {
+    color: #1d2327;
+    font-weight: 600;
+}
+
+/* Filters */
+.hrb-admin-wrap .tablenav .actions select {
+    margin-right: 6px;
+}
+
+/* Modal Overlay */
+.hrb-modal-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.7);
+    z-index: 100000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow-y: auto;
+    padding: 20px;
+}
+
+/* Modal */
+.hrb-modal {
+    background: #fff;
+    border-radius: 8px;
+    max-width: 900px;
+    width: 100%;
+    max-height: 90vh;
+    overflow: hidden;
+    box-shadow: 0 10px 50px rgba(0, 0, 0, 0.3);
+    animation: hrbModalIn 0.2s ease-out;
+}
+
+@keyframes hrbModalIn {
+    from {
+        opacity: 0;
+        transform: scale(0.95) translateY(-10px);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1) translateY(0);
+    }
+}
+
+.hrb-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 15px 20px;
+    border-bottom: 1px solid #ddd;
+    background: #f6f7f7;
+}
+
+.hrb-modal-header h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+}
+
+.hrb-modal-close {
+    background: none;
+    border: none;
+    font-size: 28px;
+    cursor: pointer;
+    color: #666;
+    line-height: 1;
+    padding: 0;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+}
+
+.hrb-modal-close:hover {
+    background: #ddd;
+    color: #333;
+}
+
+.hrb-modal-content {
+    padding: 20px;
+    overflow-y: auto;
+    max-height: calc(90vh - 70px);
+}
+
+/* Loading State */
+.hrb-loading {
+    text-align: center;
+    padding: 40px;
+}
+
+.hrb-loading .spinner {
+    float: none;
+    margin: 0 auto 10px;
+}
+
+/* Form inside modal - override some UAD styles */
+.hrb-modal-content .uad-module-content {
+    max-width: 100%;
+    padding: 0;
+}
+
+.hrb-modal-content .grid {
+    display: grid;
+    gap: 16px;
+}
+
+.hrb-modal-content .grid-cols-2 {
+    grid-template-columns: repeat(2, 1fr);
+}
+
+.hrb-modal-content .md\\:grid-cols-2 {
+    grid-template-columns: repeat(2, 1fr);
+}
+
+.hrb-modal-content input[type="text"],
+.hrb-modal-content input[type="email"],
+.hrb-modal-content input[type="date"],
+.hrb-modal-content input[type="number"],
+.hrb-modal-content select {
+    width: 100%;
+    padding: 8px 12px;
+    border: 1px solid #8c8f94;
+    border-radius: 4px;
+    font-size: 14px;
+}
+
+.hrb-modal-content input:focus,
+.hrb-modal-content select:focus {
+    border-color: #2271b1;
+    box-shadow: 0 0 0 1px #2271b1;
+    outline: none;
+}
+
+.hrb-modal-content label {
+    display: block;
+    margin-bottom: 5px;
+    font-weight: 500;
+}
+
+.hrb-modal-content .text-xs {
+    font-size: 12px;
+    color: #666;
+}
+
+/* Success/Error messages in modal */
+.hrb-modal-content .hrb-message {
+    padding: 12px 16px;
+    border-radius: 4px;
+    margin-bottom: 15px;
+}
+
+.hrb-modal-content .hrb-message.success {
+    background: #d4edda;
+    border: 1px solid #c3e6cb;
+    color: #155724;
+}
+
+.hrb-modal-content .hrb-message.error {
+    background: #f8d7da;
+    border: 1px solid #f5c6cb;
+    color: #721c24;
+}

@@ -108,6 +108,12 @@ class HRB_Hotel_Room_Booker_Module extends UAD_Module {
                 return;
             }
 
+            // Send Slack notification for new reservation
+            require_once HRB_PLUGIN_DIR . 'includes/class-slack-notifier.php';
+            $slack = new HRB_Slack_Notifier();
+            $seller_id = get_current_user_id();
+            $slack->send_reservation_created( $data, $seller_id );
+
             $email_sent = false;
 
             // Send email if requested
@@ -202,6 +208,24 @@ class HRB_Hotel_Room_Booker_Module extends UAD_Module {
                 return;
             }
 
+            // Send Slack notification for confirmed reservation
+            require_once HRB_PLUGIN_DIR . 'includes/class-slack-notifier.php';
+            $slack = new HRB_Slack_Notifier();
+            $seller_id = get_current_user_id();
+            
+            // Build reservation data for notification
+            $reservation_data = array(
+                'uuid'         => $uuid,
+                'guest_name'   => isset( $_POST['guest_name'] ) ? sanitize_text_field( $_POST['guest_name'] ) : '',
+                'guest_email'  => isset( $_POST['guest_email'] ) ? sanitize_email( $_POST['guest_email'] ) : '',
+                'hotel_name'   => isset( $_POST['hotel_name'] ) ? sanitize_text_field( $_POST['hotel_name'] ) : '',
+                'num_rooms'    => isset( $_POST['num_rooms'] ) ? intval( $_POST['num_rooms'] ) : 1,
+                'check_in'     => isset( $_POST['check_in'] ) ? sanitize_text_field( $_POST['check_in'] ) : '',
+                'check_out'    => isset( $_POST['check_out'] ) ? sanitize_text_field( $_POST['check_out'] ) : '',
+                'total_amount' => isset( $_POST['total_amount'] ) ? floatval( $_POST['total_amount'] ) : 0,
+            );
+            $slack->send_reservation_confirmed( $reservation_data, $seller_id );
+
             wp_send_json_success( array(
                 'message' => 'Reservation confirmed successfully',
                 'uuid'    => $uuid,
@@ -219,15 +243,150 @@ class HRB_Hotel_Room_Booker_Module extends UAD_Module {
      * Render the hotel room booker module.
      */
     public function render() {
+        // Get current user's reservations
+        require_once HRB_PLUGIN_DIR . 'includes/class-database.php';
+        $database = new HRB_Database();
+        $seller_id = get_current_user_id();
+        
+        // Get filter params
+        $status = isset( $_GET['hrb_status'] ) ? sanitize_text_field( $_GET['hrb_status'] ) : 'all';
+        $search = isset( $_GET['hrb_search'] ) ? sanitize_text_field( $_GET['hrb_search'] ) : '';
+        
+        $reservations = $database->get_reservations_by_seller( $seller_id, array(
+            'status'   => $status,
+            'search'   => $search,
+            'per_page' => 50,
+        ) );
+        
+        $counts = $database->get_reservation_counts( $seller_id );
         ?>
         <div class="uad-card">
             <div class="uad-card-header">
-                <h3><?php esc_html_e( 'Hotel Reservation', 'user-admin-dashboard' ); ?></h3>
-                <p class="text-sm text-gray-600 mt-1"><?php esc_html_e( 'Generate professional reservation documents', 'user-admin-dashboard' ); ?></p>
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;">
+                    <div style="flex: 1;">
+                        <h3 style="margin: 0; font-size: 18px; font-weight: 600; color: #1e293b;"><?php esc_html_e( 'Hotel Room Booker', 'user-admin-dashboard' ); ?></h3>
+                        <p style="margin: 4px 0 0; font-size: 14px; color: #64748b;"><?php esc_html_e( 'Manage your hotel reservations', 'user-admin-dashboard' ); ?></p>
+                    </div>
+                    <button type="button" id="hrb-toggle-view" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%); color: white; border: none; border-radius: 8px; font-size: 14px; font-weight: 500; cursor: pointer; white-space: nowrap; box-shadow: 0 2px 4px rgba(59, 130, 246, 0.3);">
+                        <svg style="width: 16px; height: 16px;" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                        </svg>
+                        <?php esc_html_e( 'Create Reservation', 'user-admin-dashboard' ); ?>
+                    </button>
+                </div>
             </div>
-            <div class="uad-card-body">
+            
+            <!-- Reservations List View -->
+            <div id="hrb-list-view" class="uad-card-body">
+                <!-- Status Tabs -->
+                <div style="display: flex; gap: 8px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0;">
+                    <a href="#hotel-room-booker" onclick="window.location.search='?hrb_status=all'; return false;" 
+                       style="padding: 6px 12px; font-size: 13px; font-weight: 500; border-radius: 6px; text-decoration: none; <?php echo 'all' === $status ? 'background: #dbeafe; color: #1d4ed8;' : 'color: #64748b; background: transparent;'; ?>">
+                        <?php esc_html_e( 'All', 'user-admin-dashboard' ); ?> (<?php echo esc_html( $counts['all'] ); ?>)
+                    </a>
+                    <a href="#hotel-room-booker" onclick="window.location.search='?hrb_status=tentative'; return false;"
+                       style="padding: 6px 12px; font-size: 13px; font-weight: 500; border-radius: 6px; text-decoration: none; <?php echo 'tentative' === $status ? 'background: #fef3c7; color: #b45309;' : 'color: #64748b; background: transparent;'; ?>">
+                        <?php esc_html_e( 'Tentative', 'user-admin-dashboard' ); ?> (<?php echo esc_html( $counts['tentative'] ); ?>)
+                    </a>
+                    <a href="#hotel-room-booker" onclick="window.location.search='?hrb_status=confirmed'; return false;"
+                       style="padding: 6px 12px; font-size: 13px; font-weight: 500; border-radius: 6px; text-decoration: none; <?php echo 'confirmed' === $status ? 'background: #dcfce7; color: #15803d;' : 'color: #64748b; background: transparent;'; ?>">
+                        <?php esc_html_e( 'Confirmed', 'user-admin-dashboard' ); ?> (<?php echo esc_html( $counts['confirmed'] ); ?>)
+                    </a>
+                </div>
+
+                <!-- Search -->
+                <div style="margin-bottom: 16px;">
+                    <form method="get" style="display: flex; gap: 8px;">
+                        <input type="hidden" name="hrb_status" value="<?php echo esc_attr( $status ); ?>">
+                        <input type="text" name="hrb_search" value="<?php echo esc_attr( $search ); ?>" 
+                               placeholder="<?php esc_attr_e( 'Search by guest, hotel, or ID...', 'user-admin-dashboard' ); ?>"
+                               style="flex: 1; padding: 8px 12px; font-size: 14px; border: 1px solid #e2e8f0; border-radius: 6px; outline: none;">
+                        <button type="submit" style="padding: 8px 16px; font-size: 14px; background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;">
+                            <?php esc_html_e( 'Search', 'user-admin-dashboard' ); ?>
+                        </button>
+                    </form>
+                </div>
+
+                <!-- Reservations Table / Empty State -->
+                <?php if ( empty( $reservations['items'] ) ) : ?>
+                    <div style="text-align: center; padding: 40px 20px; color: #94a3b8;">
+                        <svg style="width: 48px; height: 48px; margin: 0 auto 12px; color: #cbd5e1;" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                        </svg>
+                        <p style="margin: 0; font-size: 15px; color: #64748b;"><?php esc_html_e( 'No reservations found.', 'user-admin-dashboard' ); ?></p>
+                        <p style="margin: 8px 0 0; font-size: 13px; color: #94a3b8;"><?php esc_html_e( 'Click "Create Reservation" to add your first booking.', 'user-admin-dashboard' ); ?></p>
+                    </div>
+                <?php else : ?>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm text-left">
+                            <thead class="text-xs text-gray-700 uppercase bg-gray-50">
+                                <tr>
+                                    <th class="px-4 py-3"><?php esc_html_e( 'ID', 'user-admin-dashboard' ); ?></th>
+                                    <th class="px-4 py-3"><?php esc_html_e( 'Guest', 'user-admin-dashboard' ); ?></th>
+                                    <th class="px-4 py-3"><?php esc_html_e( 'Hotel', 'user-admin-dashboard' ); ?></th>
+                                    <th class="px-4 py-3"><?php esc_html_e( 'Dates', 'user-admin-dashboard' ); ?></th>
+                                    <th class="px-4 py-3"><?php esc_html_e( 'Amount', 'user-admin-dashboard' ); ?></th>
+                                    <th class="px-4 py-3"><?php esc_html_e( 'Status', 'user-admin-dashboard' ); ?></th>
+                                    <th class="px-4 py-3"><?php esc_html_e( 'Actions', 'user-admin-dashboard' ); ?></th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-200">
+                                <?php foreach ( $reservations['items'] as $item ) : ?>
+                                    <tr class="bg-white hover:bg-gray-50">
+                                        <td class="px-4 py-3 font-medium text-blue-600"><?php echo esc_html( $item->uuid ); ?></td>
+                                        <td class="px-4 py-3">
+                                            <?php echo esc_html( $item->guest_name ); ?>
+                                            <?php if ( ! empty( $item->guest_email ) ) : ?>
+                                                <br><span class="text-xs text-gray-500"><?php echo esc_html( $item->guest_email ); ?></span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td class="px-4 py-3"><?php echo esc_html( $item->hotel_name ); ?></td>
+                                        <td class="px-4 py-3 text-xs">
+                                            <?php echo esc_html( date_i18n( 'M j', strtotime( $item->check_in ) ) ); ?> - 
+                                            <?php echo esc_html( date_i18n( 'M j, Y', strtotime( $item->check_out ) ) ); ?>
+                                        </td>
+                                        <td class="px-4 py-3 font-medium">$<?php echo esc_html( number_format( $item->total_amount, 2 ) ); ?></td>
+                                        <td class="px-4 py-3">
+                                            <?php if ( $item->is_confirmed ) : ?>
+                                                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700">
+                                                    ✓ <?php esc_html_e( 'Confirmed', 'user-admin-dashboard' ); ?>
+                                                </span>
+                                            <?php else : ?>
+                                                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-yellow-100 text-yellow-700">
+                                                    ◐ <?php esc_html_e( 'Tentative', 'user-admin-dashboard' ); ?>
+                                                </span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td class="px-4 py-3">
+                                            <button type="button" class="hrb-delete-btn text-red-600 hover:text-red-800 text-xs" data-id="<?php echo esc_attr( $item->id ); ?>">
+                                                <?php esc_html_e( 'Delete', 'user-admin-dashboard' ); ?>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="mt-3 text-xs text-gray-500">
+                        <?php printf( esc_html__( 'Showing %d reservation(s)', 'user-admin-dashboard' ), count( $reservations['items'] ) ); ?>
+                    </p>
+                <?php endif; ?>
+            </div>
+
+            <!-- Create Reservation Form View (Hidden by default) -->
+            <div id="hrb-form-view" class="uad-card-body hidden">
+                <div class="flex items-center justify-between mb-4">
+                    <h4 class="text-lg font-semibold text-gray-800"><?php esc_html_e( 'Create New Reservation', 'user-admin-dashboard' ); ?></h4>
+                    <button type="button" id="hrb-back-to-list" class="text-sm text-gray-600 hover:text-gray-800 flex items-center gap-1">
+                        <svg class="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                        </svg>
+                        <?php esc_html_e( 'Back to List', 'user-admin-dashboard' ); ?>
+                    </button>
+                </div>
                 <form id="uad-hotel-booking-form" class="space-y-5">
                     <!-- Row 1: Date and Guest Name -->
+
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label for="booking-date" class="flex items-center text-sm font-medium text-gray-700 mb-2">
@@ -438,8 +597,64 @@ class HRB_Hotel_Room_Booker_Module extends UAD_Module {
                         </button>
                     </div>
                 </form>
-            </div>
-        </div>
+            </div><!-- End form-view -->
+        </div><!-- End uad-card -->
+
+        <script>
+        (function($) {
+            'use strict';
+
+            // Toggle between list and form views
+            $('#hrb-toggle-view').on('click', function() {
+                $('#hrb-list-view').addClass('hidden');
+                $('#hrb-form-view').removeClass('hidden');
+                $(this).addClass('hidden');
+            });
+
+            $('#hrb-back-to-list').on('click', function() {
+                $('#hrb-form-view').addClass('hidden');
+                $('#hrb-list-view').removeClass('hidden');
+                $('#hrb-toggle-view').removeClass('hidden');
+            });
+
+            // Delete reservation
+            $('.hrb-delete-btn').on('click', function() {
+                if (!confirm('<?php esc_html_e( 'Are you sure you want to delete this reservation?', 'user-admin-dashboard' ); ?>')) {
+                    return;
+                }
+
+                const $btn = $(this);
+                const $row = $btn.closest('tr');
+                const reservationId = $btn.data('id');
+
+                $btn.text('<?php esc_html_e( 'Deleting...', 'user-admin-dashboard' ); ?>');
+
+                $.ajax({
+                    url: uadData.ajaxUrl,
+                    type: 'POST',
+                    data: {
+                        action: 'hrb_delete_reservation',
+                        nonce: uadData.nonce,
+                        reservation_id: reservationId
+                    },
+                    success: function(response) {
+                        if (response.success) {
+                            $row.fadeOut(300, function() {
+                                $(this).remove();
+                            });
+                        } else {
+                            alert(response.data.message || '<?php esc_html_e( 'Failed to delete reservation.', 'user-admin-dashboard' ); ?>');
+                            $btn.text('<?php esc_html_e( 'Delete', 'user-admin-dashboard' ); ?>');
+                        }
+                    },
+                    error: function() {
+                        alert('<?php esc_html_e( 'An error occurred. Please try again.', 'user-admin-dashboard' ); ?>');
+                        $btn.text('<?php esc_html_e( 'Delete', 'user-admin-dashboard' ); ?>');
+                    }
+                });
+            });
+        })(jQuery);
+        </script>
         <?php
     }
 
